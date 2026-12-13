@@ -2,6 +2,7 @@
 name = "scam"
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
 description = "A compile-time Lisp for Rust with programmable S-expression rewriting"
 repository = "https://github.com/gold-silver-copper/scam"
 readme = "README.md"

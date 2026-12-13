@@ -42,3 +42,7 @@ Add `scam = "0.1"` to the dependencies of a Rust 2024 project. Write forms inlin
 This is experimental syntax for **trusted source**, not a sandbox. It includes explicit unsafe and foreign-function forms. A program has the privileges of the resulting Rust executable.
 
 The [μEmacs example](https://github.com/gold-silver-copper/scam/tree/main/examples/muemacs) in the repository is a native GNU/Linux editor written in scam. The editor is not required to use the language.
+
+## License
+
+Licensed under either the [MIT License](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option.
