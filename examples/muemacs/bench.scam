@@ -1,0 +1,26 @@
+scam! {
+(test live_bench
+    (if (. (call std::env::var_os , "MU_BENCH") is_none) (ret ()) ())
+    (let mut e (start))
+    (event (&mut e) "load" (& (. "x" repeat 128)))
+    (let builds (get (get e bank) builds))
+    (submit (&mut e) "(dyn jump (move (+ (point) 2)))")
+    (for [label key data expected] (arr (tup "builtin" "C-f" "" 1) (tup "dyn" "run" "jump" 2) (tup "native" "C-f" "" 2))
+        (if (== label "native") (do
+            (let t (call std::time::Instant::now))
+            (submit (&mut e) "(command forward (+ point 2))")
+            (print "compile_ns={}" (. (. t elapsed) as_nanos))
+            (same (get (get e bank) builds) (+ builds 1))) ())
+        (let before (get (get e bank) builds))
+        (let t (call std::time::Instant::now))
+        (for _ (range 0 1000) (go (&mut e) 0) (event (&mut e) key data))
+        (print "{}_1000_ns={}" label (. (. t elapsed) as_nanos))
+        (same (get (view (& e)) point) expected)
+        (same (get (get e bank) builds) before))
+    (let t (call std::time::Instant::now))
+    (submit (&mut e) "(command forward (+ point 3))")
+    (print "reload_ns={}" (. (. t elapsed) as_nanos))
+    (go (&mut e) 0) (event (&mut e) "C-f" "")
+    (same (get (view (& e)) point) 3)
+    (same (get (get e bank) builds) (+ builds 2)))
+}

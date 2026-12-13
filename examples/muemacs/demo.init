@@ -1,0 +1,3 @@
+(def first (vau xs site (eval (car xs) site)))
+(dyn greet (insert "λ!"))
+bind F2 greet

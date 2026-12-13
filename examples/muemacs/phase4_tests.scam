@@ -1,0 +1,60 @@
+scam! {
+(test phase4_stream_boundaries
+    (let mut term (vt_new 1 16)) (let v (&mut term))
+    (vt_feed v b"\xc3") (vt_feed v b"\xa9\x1b[")
+    (vt_feed v b"1;31;44mX\x1b[0mY")
+    (same (vt_text v) "éXY")
+    (same (. (. (get v style) get 1) copied) (Some 0x152))
+    (same (. (. (get v style) get 2) copied) (Some 0))
+    (vt_feed v b"\x1b]0;hidden") (vt_feed v b"\x1b") (vt_feed v b"\\!")
+    (same (vt_text v) "éXY!")
+    (vt_feed v b"\x1b[2G\x1b[K") (same (vt_text v) "é"))
+
+(test phase4_wide_cell
+    (let mut term (vt_new 1 8)) (let v (&mut term))
+    (vt_feed v (. "界X" as_bytes))
+    (same (. (. (get v grid) get 2) copied) (Some 'X'))
+    (same (get v col) 3) (same (vt_text v) "界X"))
+
+(test phase4_wide_wrap
+    (let mut term (vt_new 2 4))
+    (vt_feed (&mut term) (. "abc界X" as_bytes))
+    (same (vt_text (& term)) "abc\n界X"))
+
+(test phase4_control_parameters
+    (let mut term (vt_new 1 8)) (let v (&mut term))
+    (vt_feed v b"\x90\x71\x9cOK") (same (vt_text v) "OK")
+    (vt_feed v b"\x1b[38;5;7mX")
+    (same (. (. (get v style) get 2) map (lam (s) (& (* s) 0x200))) (Some 0)))
+
+(test phase4_osc_split_continuation
+    (let mut term (vt_new 1 8)) (let v (&mut term))
+    (vt_feed v b"\x1b]0;\xc3") (vt_feed v b"\x9cTITLE\x07OK")
+    (same (vt_text v) "OK"))
+
+(test phase4_scroll_resize
+    (let mut term (vt_new 2 6)) (let v (&mut term))
+    (vt_feed v b"old\r\nabc\rZ\nQ") (same (vt_text v) "Zbc\n Q")
+    (vt_resize v 3 2) (same (get v rows) 3) (same (get v cols) 2)
+    (vt_feed v b"\x1b[3;1H!") (same (vt_text v) "Zb\n Q\n!"))
+
+(test phase4_split_points
+    (for [split vertical] (arr (tup "C-x 2" false) (tup "C-x 3" true))
+        (let mut ed (start)) (let e (&mut ed))
+        (event e "text" "abc") (test_key e split) (test_key e "C-b")
+        (test_key e "C-x b") (same (get (view e) point) 2)
+        (same (get e vertical) vertical) (let focus (get e low))
+        (test_key e "C-x o") (same (get (view e) point) 3)
+        (same (get e low) (! focus)) (test_key e "C-x n") (event e "text" "z")
+        (test_key e "C-x o") (same (get (view e) buffer) 0)
+        (same (get (view e) text) "abc") (same (get (view e) point) 2)
+        (test_key e "C-x o") (same (get (view e) buffer) 1)
+        (same (get (view e) text) "z") (same (get (view e) point) 1)))
+
+(test phase4_terminal_actions
+    (let mut vm (lnew))
+    (let [shown actions] (dynamic (&mut vm) "(shell) (send \"a:b\") (key \"Return\") (screen)" 0 4 0 0 "seen"))
+    (same shown "\"seen\"")
+    (same actions (vec (tup (. "key" to_owned) (. "C-x t" to_owned))
+        (tup (. "send" to_owned) (. "a:b" to_owned)) (tup (. "key" to_owned) (. "Return" to_owned)))))
+}

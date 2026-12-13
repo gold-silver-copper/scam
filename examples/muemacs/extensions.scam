@@ -1,0 +1,68 @@
+scam! {
+(struct View (text String) (point usize) (mark usize) (buffer usize) (other (Option usize))
+    (prompt String) (message String) (mode String))
+(fn extension_step ((e (&mut Editor))) bool
+    (let n (get (get e bank) remaining))
+    // Zero stops the turn silently; one means all 256 ordinary steps were spent.
+    (if (== n 0) (ret false) ())
+    (if (== n 1) (do (set (get (get e bank) remaining) 0) (tell e (. "extension budget exhausted" to_owned)) false)
+        (do (set (get (get e bank) remaining) (- n 1)) true)))
+(fn apply_action ((e (&mut Editor)) (kind (& str)) (data (& str))) ()
+    (let blocked (match kind
+        ("key" (. (arr "load" "eval" "C-x e") contains (& data)))
+        ("run" (|| (== data "eval-region") (&& (. data starts_with "bind ") (. data ends_with " eval-region"))))
+        ("bind" (. data ends_with " eval-region")) (_ false)))
+    (if blocked (ret (tell e (. "blocked extension action" to_owned))) ())
+    (match kind
+        ("insert" (event e "text" data)) ("key" (event e data ""))
+        ("shell" (event e "C-x t" "")) ("send" (term_send e data))
+        ("run" (event e "run" data)) ("bind" (event e "bind" data))
+        ("message" (tell e (. data to_owned)))
+        ("move" (match (. data parse) ((Ok p) (go e p)) (_ ()))) (_ ())))
+(fn apply_actions ((e (&mut Editor)) (actions (:: Vec<(String,String)>))) ()
+    (for pair actions
+        (if (! (extension_step e)) (break) ())
+        (apply_action e (& (get pair 0)) (& (get pair 1)))))
+(fn eval_dynamic ((e (&mut Editor)) (src (& str)) (v (& View)) (end usize)) ()
+    (let [result actions] (dynamic (&mut (get e vm)) src (get v point) end (get v mark)
+        (get v buffer) (& (get v text))))
+    (tell e result) (apply_actions e actions))
+(fn submit ((e (&mut Editor)) (src (& str))) ()
+    (if (> (get (get e bank) depth) 0) (ret (tell e (. "blocked extension eval" to_owned))) ())
+    (set (get (get e bank) remaining) 257)
+    (let src (. src trim))
+    (if (|| (. src starts_with "(command ") (. src starts_with "(action "))
+        (do (let msg (install (&mut (get e bank)) src)) (ret (tell e msg))) ())
+    (match (. src strip_prefix "(dyn ") ((Some rest) (do
+        (match (. rest strip_suffix ')') ((Some defn)
+            (match (. defn split_once ' ') ((Some [name body]) (do
+                (if (|| (. name is_empty) (. (. body trim) is_empty)) () (do
+                    (if (! (valid_forms (&mut (get e vm)) body)) (ret (tell e (. "err" to_owned))) ())
+                    (. (get (get e bank) dynamic) insert (. name to_owned) (. body to_owned))
+                    (ret (tell e (. "ok" to_owned))))))) (_ ()))) (_ ()))
+        (ret (tell e (. "err" to_owned))))) (_ ()))
+    (let v (view e)) (set (get (get e bank) depth) 1)
+    (eval_dynamic e src (& v) (. (. (get v text) chars) count))
+    (set (get (get e bank) depth) (- (get (get e bank) depth) 1)))
+(fn extension ((e (&mut Editor)) (name (& str))) bool
+    (let bank (& (get e bank)))
+    (if (&& (. (get bank defs) is_empty) (! (. (get bank dynamic) contains_key name))) (ret false) ())
+    (if (== (get bank depth) 0) (set (get (get e bank) remaining) 257) ())
+    (if (! (extension_step e)) (ret true) ())
+    (if (>= (get (get e bank) depth) 16) (do (tell e (. "extension depth limit" to_owned)) (ret true)) ())
+    (let v (view e)) (let end (. (. (get v text) chars) count))
+    (set (get (get e bank) depth) (+ (get (get e bank) depth) 1))
+    (let found (match (native_call (&mut (get e bank)) name (get v point) end (get v mark)
+            (get v buffer) (& (get v text)))
+        ((Some reply) (do
+            (if (. (get (get e bank) peer) is_none)
+                (do (set (get (get e bank) remaining) 0)
+                    (let msg (. (. reply strip_prefix "message:") unwrap_or (& reply)))
+                    (tell e (. msg to_owned)))
+                (if (extension_step e)
+                    (match (. reply split_once ':') ((Some [kind data]) (apply_action e kind data))
+                        (None (apply_action e "move" (& reply)))) ())) true))
+        (None (match (. (. (get (get e bank) dynamic) get name) cloned)
+            ((Some body) (do (eval_dynamic e (& body) (& v) end) true)) (None false)))))
+    (set (get (get e bank) depth) (- (get (get e bank) depth) 1)) found)
+}

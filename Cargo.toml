@@ -1,0 +1,10 @@
+[package]
+name = "scam"
+version = "0.1.0"
+edition = "2024"
+description = "A compile-time Lisp for Rust with programmable S-expression rewriting"
+repository = "https://github.com/gold-silver-copper/scam"
+readme = "README.md"
+keywords = ["lisp", "macros", "sexpr", "metaprogramming"]
+categories = ["compilers", "rust-patterns"]
+include = ["/src/**", "/tests/**", "/README.md", "/Cargo.toml", "/Cargo.lock", "/LICENSE*"]

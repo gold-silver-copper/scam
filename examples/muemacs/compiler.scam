@@ -1,0 +1,73 @@
+scam! {
+(struct Bank
+  (defs (:: Vec<(String,String,bool)>)) (peer (Option Peer))
+  (dynamic (:: std::collections::HashMap<String,String>)) (depth usize) (remaining usize) (builds usize))
+
+(fn bank_new () Bank
+  (new Bank (defs (vec)) (peer None) (dynamic (call std::collections::HashMap::new))
+            (depth 0) (remaining 0) (builds 0)))
+
+// Native definitions are trusted code, not a sandbox. Check only the outer
+// expression boundary; the static Lisp macros decide which forms are legal.
+(fn native_expr ((src (& str))) bool
+  (let mut chars (. (. src chars) peekable))
+  (let mut depth 0usize) (let mut roots 0usize)
+  (while true
+    (let c (match (. chars next) ((Some c) c) (None (break))))
+    (if (. c is_whitespace) (continue) ())
+    (if (|| (== c '{') (== c '}')) (ret false) ())
+    (if (== c ')') (do (if (== depth 0) (ret false) ()) (set depth (- depth 1)) (continue)) ())
+    (if (== depth 0) (set roots (+ roots 1)) ())
+    (if (== c '(') (set depth (+ depth 1))
+      (if (== c '"')
+        (loop (match (. chars next)
+          ((Some '"') (break)) ((Some '\\') (if (. (. chars next) is_none) (ret false) ()))
+          ((Some _) ()) (None (ret false))))
+        (while (. (. chars peek) is_some_and (lam (x)
+          (! (|| (. x is_whitespace) (. (arr '(' ')' '{' '}' '"') contains x)))))
+          (. chars next)))))
+  (&& (== roots 1) (== depth 0)))
+
+(fn install ((bank (&mut Bank)) (src (& str))) String
+  (let bad "invalid native definition")
+  (let inner (match (. (. (. src trim) strip_prefix '(') and_then (lam (s) (. s strip_suffix ')')))
+    ((Some s) (. s trim)) (None (ret (. bad to_owned)))))
+  (let [kind rest] (match (. inner split_once (:: char::is_whitespace)) ((Some v) v) (None (ret (. bad to_owned)))))
+  (let [name body] (match (. (. rest trim_start) split_once (:: char::is_whitespace)) ((Some v) v) (None (ret (. bad to_owned)))))
+  (let action (== kind "action")) (let body (. body trim))
+  (if (|| (&& (! action) (!= kind "command")) (|| (. name is_empty)
+      (! (. (. name chars) all (lam (c) (|| (. c is_ascii_alphanumeric) (|| (== c '_') (== c '-')))))))) (ret (. bad to_owned)) ())
+  (if (! (native_expr body)) (ret (. bad to_owned)) ())
+  (let mut defs (. (get bank defs) clone))
+  (let entry (tup (. name to_owned) (. body to_owned) action))
+  (match (. (. defs iter_mut) find (lam (d) (== (get d 0) name)))
+    ((Some old) (set (* old) entry)) (None (. defs push entry)))
+  (set (get bank builds) (+ (get bank builds) 1))
+  (match (native_peer (& defs))
+    ((Ok peer) (do (set (get bank peer) (Some peer)) (set (get bank defs) defs) (. "ok" to_owned)))
+    ((Err diagnostic) diagnostic)))
+
+(fn native_peer ((defs (& (:: [(String,String,bool)])))) (:: Result<Peer,String>)
+  (let params "(point i32) (end i32) (mark i32) (buffer i32) (text (& str))")
+  (let mut code (fmt "{}\nscam! {{\n" (include-text "../../src/bootstrap.rs")))
+  (for [id d] (. (. defs iter) enumerate)
+    (if (get d 2) () (. code push_str (& (fmt "(fn f{} ({}) i32 {})\n" id params (get d 1))))))
+  (. code push_str (& (fmt "(fn dispatch ((id usize) {}) String\n" params)))
+  (for [id d] (. (. defs iter) enumerate)
+    (. code push_str (& (if (get d 2)
+      (fmt "(if (== id {}) (ret (call String::from , {})) ())\n" id (get d 1))
+      (fmt "(if (== id {}) (ret (. (f{} point end mark buffer text) to_string)) ())\n" id id)))))
+  (. code push_str (& (fmt "(call String::new)) }}\n{}" (include-text "worker.scam"))))
+  (spawn_peer (& code)))
+
+(fn native_call ((bank (&mut Bank)) (name (& str)) (point usize) (end usize) (mark usize) (buffer usize) (text (& str))) (Option String)
+  (let id (try (. (. (get bank defs) iter) position (lam (d) (== (get d 0) name)))))
+  // Restart once on the next registered invocation, never replay a failed request.
+  (if (. (get bank peer) is_none)
+    (do (set (get bank builds) (+ (get bank builds) 1))
+      (match (native_peer (& (get bank defs)))
+        ((Ok peer) (set (get bank peer) (Some peer)))
+        ((Err diagnostic) (ret (Some (fmt "message:{}" diagnostic)))))) ())
+  (let result (. (. (get bank peer) as_mut) and_then (lam (peer) (request peer id point end mark buffer text))))
+  (if (. result is_some) result (do (set (get bank peer) None) (Some (. "message:native worker unavailable" to_owned)))))
+}

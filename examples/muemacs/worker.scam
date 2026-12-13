@@ -1,0 +1,34 @@
+scam! {
+(fn worker_word ((input (&mut (:: std::io::StdinLock<'_>)))) (Option u32)
+  (let mut bytes (rep 0 4))
+  (try (. (call std::io::Read::read_exact , input , (&mut bytes)) ok))
+  (Some (call u32::from_be_bytes , bytes)))
+
+(fn worker_session () (Option ())
+  // Trusted commands must leave stdin to the protocol; stdout and stderr are discarded.
+  (let stdin (call std::io::stdin))
+  (let fd (try (. (. (call std::os::fd::AsFd::as_fd , (& stdin)) try_clone_to_owned) ok)))
+  (let mut out (call std::os::unix::net::UnixStream::from , fd))
+  (let mut input (. stdin lock))
+  (try (. (call std::io::Write::write_all , (&mut out) , (. "MU01" as_bytes)) ok))
+  (try (. (call std::io::Write::flush , (&mut out)) ok))
+  (loop
+    (let id (as (try (worker_word (&mut input))) usize))
+    (let point (try (. (call i32::try_from , (try (worker_word (&mut input)))) ok)))
+    (let end (try (. (call i32::try_from , (try (worker_word (&mut input)))) ok)))
+    (let mark (try (. (call i32::try_from , (try (worker_word (&mut input)))) ok)))
+    (let buffer (try (. (call i32::try_from , (try (worker_word (&mut input)))) ok)))
+    (let len (as (try (worker_word (&mut input))) usize))
+    (if (> len 1048576) (ret None) ())
+    (let mut bytes (vec))
+    (. bytes resize len 0)
+    (try (. (call std::io::Read::read_exact , (&mut input) , (&mut bytes)) ok))
+    (let text (try (. (call String::from_utf8 , bytes) ok)))
+    (let reply (dispatch id point end mark buffer (& text)))
+    (if (> (. reply len) 2097152) (ret None) ())
+    (try (. (call std::io::Write::write_all , (&mut out) , (& (. (as (. reply len) u32) to_be_bytes))) ok))
+    (try (. (call std::io::Write::write_all , (&mut out) , (. reply as_bytes)) ok))
+    (try (. (call std::io::Write::flush , (&mut out)) ok))))
+
+(fn main () () (let _ (worker_session)) ())
+}
